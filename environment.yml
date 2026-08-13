@@ -1,0 +1,11 @@
+name: tsjt-c5-v2
+channels:
+  - pytorch
+  - defaults
+dependencies:
+  - python=3.10
+  - numpy>=1.24
+  - pyyaml>=6.0
+  - pytorch>=2.1
+  - pytest>=8.0
+  - pip

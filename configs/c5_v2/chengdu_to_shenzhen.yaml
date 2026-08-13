@@ -1,0 +1,124 @@
+protocol_revision: c5-v2-horizon-conditioned-temporal-routing-v1
+run:
+  seed: 2025
+  device: cuda:0
+  output_dir: outputs/tsjt_c5_v2_horizon_temporal_chengdu_to_shenzhen_seed2025
+  num_workers: 0
+  formal: true
+data:
+  root: data
+  sources:
+    - {city: chengdu, steps_per_day: 144, history: 6, horizon: 6,
+       stride: 4, train_ratio: 0.7, val_ratio: 0.1}
+  target:
+    city: shenzhen
+    steps_per_day: 144
+    history: 6
+    horizon: 6
+    train_days: 2
+    train_stride: 1
+    test_stride: 1
+    allow_prior_split_history: false
+model:
+  factory: tsjt_c5_v2.models.c5:TSJTC5V2
+  candidate_id: C5-V2
+  kwargs:
+    input_dim: 3
+    hidden_dim: 32
+    heads: 4
+    dropout: 0.1
+    canonical_history: 6
+    forecast_minutes: 60
+    gwn_residual_channels: 32
+    gwn_dilation_channels: 32
+    gwn_skip_channels: 64
+    gwn_end_channels: 128
+    gwn_blocks: 2
+    gwn_layers: 2
+    gwn_kernel_size: 2
+    diffusion_order: 2
+    use_reverse_support: true
+    cprr_cap: 0.5
+    temporal_bank_size: 32
+    temporal_bank_tokens: 8
+    temporal_bank_dim: 128
+    temporal_retrieval_dim: 32
+    temporal_temperature: 0.2
+    horizon_router_dim: 64
+    horizon_router_heads: 4
+    horizon_router_temperature_initial: 0.5
+    horizon_router_temperature_min: 0.1
+    horizon_router_temperature_max: 1.0
+    prompt_spatial_gate_initial: 0.7
+    prompt_temporal_gate_initial: 0.3
+    spatial_expert_count: 48
+    spatial_key_dim: 64
+    spatial_value_dim: 1024
+    spatial_temperature: 0.2
+pretraining:
+  teacher_epochs: 30
+  retrieval_epochs: 30
+  early_stopping:
+    teacher: {monitor: validation_objective_loss, min_epochs: 10, patience: 5, min_delta: 0.0}
+    retrieval: {monitor: validation_forecast_mae, min_epochs: 10, patience: 8, min_delta: 0.0001}
+  batch_size: 4
+  learning_rate: 0.001
+  bank_learning_rate: 0.0001
+  teacher_heads: 4
+  teacher_layers: 2
+  prototype_windows: 64
+  prototype_samples_per_scale: 8192
+  cluster_iterations: 20
+  teacher_temperature: 0.1
+  scale_temperature: 0.1
+  scale_oracle_min_relative_gap: 0.02
+  scale_oracle_max_normalized_entropy: 0.9
+  scale_warmup_epochs: 1
+  diversity_margin: 0.2
+  loss_weights: {teacher_shared_alignment: 0.1, teacher_specific_decorrelation: 0.05, forecast: 1.0, bank: 0.1, retrieval: 1.0, scale: 0.1, prototype_anchor: 0.01, diversity: 0.01}
+regularization:
+  spatial_balance: 0.001
+  spatial_entropy: 0.001
+  spatial_graph: 0.0001
+  spatial_value_diversity: 0.001
+  spatial_value_margin: 0.2
+train:
+  epochs: 120
+  target_batch_size: 4
+  source_batch_size: 124
+  source_microbatch_size: 124
+  gamma_target: 0.001
+  gamma_source: 0.0005
+  gamma_diversity: 0.001
+  node_gradient_routing:
+    topk_ratio: 0.02
+    topk_min: 4
+    topk_max: 16
+    similarity_chunk_size: 4096
+    gate_temperature: 0.1
+    similarity_threshold: 0.5
+    minimum_weight: 0.05
+    target_gradient_memory_decay: 0.9
+    target_safe_safety_budget: 0.5
+    eps: 0.000000000001
+  multi_horizon_tsb:
+    protected_horizons: [1, 2, 3, 4, 5, 6]
+    memory_decay: 0.9
+    horizon_safety_budget: 0.1
+    scope: parameter_tensor
+    solver: exact_active_set
+    normalize_memory: true
+    eps: 0.000000000001
+    feasibility_tolerance: 0.000000001
+  early_stopping: {monitor: target_train_eval_mae, patience: 10, min_delta: 0.0}
+evaluation:
+  batch_size: 64
+  report_horizons: [1, 3, 6]
+  mape_epsilon: 0.00001
+notes:
+  - Stage 1 uses source train and source validation only; target data is inaccessible.
+  - Stage 2 remains source-only and uses Adam; Temporal Value uses its smaller LR.
+  - Stage 2 follows original C5 semantics: no Spatial route regularization or Spatial Value diversity update.
+  - Spatial routing uses 48 experts with one 64-d Key/1024-d Value and a 1024-384-192 Value Decoder.
+  - Stage 3 keeps NPM, aggregate Target Gradient Memory and Target-Safe scaling, then adds exact six-horizon TSB.
+  - Stage 3 frozen Temporal Bank Value is audited every epoch; official test is one-shot.
